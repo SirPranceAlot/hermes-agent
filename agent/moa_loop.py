@@ -798,7 +798,7 @@ def _tool_activity_since_last_user(messages: list[dict[str, Any]]) -> bool:
 _REPEAT_RESET_TOOL_NAMES = frozenset({
     "terminal", "execute_code", "write_file", "patch", "todo_list", "memory", "skill_manage",
     "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_navigate",
-    "send_message", "cronjob_manage", "delegate_task", "process_manage",
+    "send_message", "cronjob_manage", "cronjob", "delegate_task", "process_manage", "process", "todo",
 })
 
 
