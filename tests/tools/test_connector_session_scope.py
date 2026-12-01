@@ -45,8 +45,8 @@ def test_connector_scope_controls_schema_discovery_and_execution(monkeypatch, en
             remote.append("status")
             return []
 
-    monkeypatch.setattr(bridge, "_default_client_factory", Client)
-    monkeypatch.setattr(managed, "managed_client", Client)
+    monkeypatch.setattr(bridge, "_default_client_factory", lambda call=None: Client())
+    monkeypatch.setattr(managed, "managed_client", lambda **_: Client())
     scope = {"enabled_toolsets": enabled, "disabled_toolsets": disabled}
     defs = model_tools.get_tool_definitions(**scope, quiet_mode=True, skip_tool_search_assembly=True)
     assert ("manage_connections" in {td["function"]["name"] for td in defs}) is allowed
@@ -74,8 +74,8 @@ def test_connector_scope_controls_schema_discovery_and_execution(monkeypatch, en
 
 
 def test_ordinary_platform_defaults_grant_connections_without_widening_webhook():
-    from hermes_cli.tools_config import _get_platform_tools
-    from toolsets import resolve_toolset
+    from tools.toolsets import _get_platform_tools
+    from tools.toolsets import resolve_toolset
 
     for platform in ("cli", "telegram"):
         enabled = _get_platform_tools({}, platform)
