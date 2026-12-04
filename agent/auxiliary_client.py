@@ -1732,6 +1732,16 @@ class _AnthropicCompletionsAdapter:
             on_stream_event=(_anthropic_aux_stream_event_hook() if _aux_progress_active() else None),
         )
         _nr = get_transport("anthropic_messages").normalize_response(response, strip_tool_prefix=self._is_oauth)
+        if getattr(response, "stop_reason", None) == "refusal" or _nr.finish_reason == "content_filter":
+            # The OpenAI-shaped return below drops these; log them so a refusal (e.g. the MoA
+            # aggregator) keeps its category and request id in agent.log.
+            _sd = getattr(response, "stop_details", None)
+            if hasattr(_sd, "model_dump"):
+                _sd = _sd.model_dump()
+            logger.warning(
+                "Auxiliary Anthropic refusal: model=%s stop_reason=%s stop_details=%s request_id=%s",
+                model, getattr(response, "stop_reason", None), _sd, getattr(response, "_request_id", None),
+            )
         usage = None
         if hasattr(response, "usage") and response.usage:
             prompt_tokens = getattr(response.usage, "input_tokens", 0) or 0

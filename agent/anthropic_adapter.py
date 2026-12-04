@@ -923,6 +923,12 @@ def _stream_final_message(stream_fn, api_kwargs, log_prefix, on_stream_event, on
         message = stream.get_final_message()
         if stop_details is not None:
             message.stop_details = stop_details
+        # The streamed snapshot has no _request_id; keep the header so refusals can be traced.
+        if not getattr(message, "_request_id", None):
+            try:
+                message._request_id = stream.response.headers.get("request-id")
+            except Exception:
+                pass
         return message
 
 
