@@ -334,6 +334,31 @@ def _call_runtime(runtime: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in runtime.items() if k not in ("api_key", _POOL_OWNED_KEY)}
 
 
+_HISTORY_REASONING_KEYS = ("reasoning_content", "reasoning", "reasoning_details")
+
+
+def _is_anthropic_runtime(runtime: dict[str, Any]) -> bool:
+    """True when the slot is sent over the Anthropic Messages wire."""
+    return runtime.get("api_mode") == "anthropic_messages" or runtime.get("provider") == "anthropic"
+
+
+def _strip_history_reasoning(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop stored reasoning from assistant history before an Anthropic aggregator call.
+
+    MoA turns store reasoning without a thinking signature. The Anthropic converter cannot send unsigned
+    thinking, so it demotes each one to a plain assistant text block. Dozens of replayed reasoning texts
+    in history trigger Anthropic's ``reasoning_extraction`` refusal ("earlier assistant turns that show
+    reasoning"). All three reasoning fields go, so signed thinking that earlier fallback turns carry is not
+    replayed to the aggregator either.
+    """
+    out = []
+    for m in messages:
+        if isinstance(m, dict) and m.get("role") == "assistant" and any(k in m for k in _HISTORY_REASONING_KEYS):
+            m = {k: v for k, v in m.items() if k not in _HISTORY_REASONING_KEYS}
+        out.append(m)
+    return out
+
+
 def _merge_slot_extra_body(slot_extra_body: Any, caller_extra_body: Any) -> Any:
     """Merge slot defaults with a caller override (caller wins) for ``call_llm``."""
     if not (isinstance(slot_extra_body, dict) and slot_extra_body):
@@ -1402,8 +1427,11 @@ class MoAChatCompletions:
         if aggregator.get("provider") == "moa":
             raise RuntimeError("MoA aggregator cannot be another MoA preset")
         agg_runtime = _slot_runtime(aggregator)
+        agg_source_messages = prepared["messages"]
+        if _is_anthropic_runtime(agg_runtime):
+            agg_source_messages = _strip_history_reasoning(agg_source_messages)
         agg_messages, tools = self._plan_aggregator_cache(
-            prepared["messages"], api_kwargs.get("tools"), prepared.get("guidance"), agg_runtime
+            agg_source_messages, api_kwargs.get("tools"), prepared.get("guidance"), agg_runtime
         )
         # The prompt-cache clock reads the resolved destination and the payload actually sent, not the
         # configured slot (which has no base_url/api_mode) or the virtual preset's request.
