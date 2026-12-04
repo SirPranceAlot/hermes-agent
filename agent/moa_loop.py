@@ -1439,7 +1439,7 @@ class MoAChatCompletions:
         send = functools.partial(
             call_llm, task="moa_aggregator", temperature=prepared["aggregator_temperature"],
             max_tokens=api_kwargs.get("max_tokens"), tools=tools, extra_body=agg_extra_body,
-            **stream_kwargs, **agg_runtime,
+            **stream_kwargs, **_call_runtime(agg_runtime),
         )
         self.last_aggregator_attempt = attempt_facts({"messages": agg_messages, "tools": tools, "extra_body": agg_extra_body})
         try:
