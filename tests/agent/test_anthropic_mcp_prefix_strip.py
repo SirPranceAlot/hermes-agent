@@ -335,3 +335,31 @@ class TestAnthropicOAuthClassifierAlias:
         assert kwargs["tools"][0]["name"] == "session_search"
         assert "session_search" in kwargs["tools"][0]["description"]
 
+
+class TestAuxiliaryAdapterResolvesOfferedBridgeName:
+    """Regression: the MoA aggregator reaches Anthropic through ``_AnthropicCompletionsAdapter``.
+    It must reverse ``mcp__tool_call`` against the tools it sent, like the main loop does; the
+    bridge tool is not in the registry, so without the offered names the call was "Unknown tool"."""
+
+    def _create(self, monkeypatch, tools):
+        from agent import auxiliary_client as aux
+
+        response = _make_response(_make_tool_use_block("mcp__tool_call"), stop_reason="tool_use")
+        monkeypatch.setattr("agent.anthropic_adapter.create_anthropic_message", lambda *_a, **_k: response)
+        adapter = aux._AnthropicCompletionsAdapter(object(), "claude-x", is_oauth=True, base_url="http://h")
+        kwargs = {"tools": tools} if tools is not None else {}
+        with patch("tools.registry.registry", _FakeRegistry(set())):
+            out = adapter.create(
+                model="claude-x", messages=[{"role": "user", "content": "hi"}], max_tokens=8, **kwargs,
+            )
+        return [tc.name for tc in out.choices[0].message.tool_calls]
+
+    def test_offered_bridge_tool_is_unprefixed(self, monkeypatch):
+        tools = [{"type": "function", "function": {
+            "name": "tool_call", "description": "d", "parameters": {"type": "object", "properties": {}},
+        }}]
+        assert self._create(monkeypatch, tools) == ["tool_call"]
+
+    def test_name_not_offered_stays_prefixed(self, monkeypatch):
+        assert self._create(monkeypatch, None) == ["mcp__tool_call"]
+

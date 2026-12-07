@@ -630,6 +630,15 @@ def _normalize_to_mcp_wire(name: str) -> str:
     return _MCP_TOOL_PREFIX + name.removeprefix("mcp_")
 
 
+def offered_tool_names(tools: Any) -> set[str]:
+    """Names in an OpenAI-format ``tools`` list. Reversing the OAuth ``mcp__`` wire name needs
+    them: bridge tools such as ``tool_call`` are offered but never registered."""
+    return {
+        fn["name"] for t in tools or ()
+        if isinstance(t, dict) and isinstance(fn := t.get("function"), dict) and isinstance(fn.get("name"), str)
+    }
+
+
 def _oauth_wire_namer(anthropic_tools: list[dict[str, Any]]):
     """Return ``name -> OAuth wire name`` for this request's tool set. An alias must never collide
     with a wire name owned by a non-alias tool: two identical tool names in one request is a hard

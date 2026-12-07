@@ -1653,7 +1653,7 @@ class _AnthropicCompletionsAdapter:
                         self._base_url = candidate
 
     def create(self, **kwargs) -> Any:
-        from agent.anthropic_adapter import build_anthropic_kwargs, create_anthropic_message
+        from agent.anthropic_adapter import build_anthropic_kwargs, create_anthropic_message, offered_tool_names
         from agent.transports import get_transport
         model = kwargs.get("model", self._model)
         # ZAI's Anthropic endpoint rejects max_tokens on vision models (code 1210);
@@ -1731,7 +1731,7 @@ class _AnthropicCompletionsAdapter:
             # the fast get_final_message path.
             on_stream_event=(_anthropic_aux_stream_event_hook() if _aux_progress_active() else None),
         )
-        _nr = get_transport("anthropic_messages").normalize_response(response, strip_tool_prefix=self._is_oauth)
+        _nr = get_transport("anthropic_messages").normalize_response(response, strip_tool_prefix=self._is_oauth, tool_names=offered_tool_names(kwargs.get("tools")))
         if getattr(response, "stop_reason", None) == "refusal" or _nr.finish_reason == "content_filter":
             # The OpenAI-shaped return below drops these; log them so a refusal (e.g. the MoA
             # aggregator) keeps its category and request id in agent.log.
