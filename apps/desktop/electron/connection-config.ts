@@ -18,6 +18,7 @@
  *     this via the public `/api/status` field `auth_required: true`.
  */
 
+import type { CloudSignInIpcSentinel } from '../../shared/src/cloud-signin-ipc'
 import { PROFILE_ID_ARG_RE } from '../../shared/src/profile-id'
 
 // Bare + prefixed variants of the session cookies the gateway may set,
@@ -37,6 +38,7 @@ import { PROFILE_ID_ARG_RE } from '../../shared/src/profile-id'
 //     AT cookie. A liveness check that looked only at the AT cookie would
 //     force a needless full re-login every ~15 min — hence cookiesHaveLiveSession.
 import { readStatusCode } from './api-transport'
+import { cloudSignInIpcSentinelOf } from './cloud-auth-errors'
 import { sharesHostBackend } from './host-backend-singleton'
 import { profileCollectionRoute, profileRouteSuffix } from './profile-routes'
 import { shellMessages } from './shell-wording'
@@ -82,7 +84,8 @@ function normalizeRemoteBaseUrl(rawUrl) {
   try {
     parsed = new URL(value)
   } catch (error) {
-    throw new Error(`Remote gateway URL is not valid: ${error.message}`)
+    const msg = error instanceof Error ? error.message : String(error)
+    throw new Error(`Remote gateway URL is not valid: ${msg}`)
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -241,10 +244,22 @@ async function withTransientRetries(run, options: any = {}) {
 }
 
 /** Serialize a fresh-WS-URL attempt across Electron's IPC boundary. */
-async function gatewayWsUrlIpcResult(resolveWsUrl: () => Promise<string>) {
+async function gatewayWsUrlIpcResult(
+  resolveWsUrl: () => Promise<string>
+): Promise<
+  | CloudSignInIpcSentinel
+  | { error: string; needsOauthLogin?: true; ok: false }
+  | { ok: true; wsUrl: string }
+> {
   try {
     return { ok: true as const, wsUrl: await resolveWsUrl() }
   } catch (error) {
+    const refusal = cloudSignInIpcSentinelOf(error)
+
+    if (refusal) {
+      return refusal
+    }
+
     return {
       error: error instanceof Error ? error.message : String(error),
       ...(isGatewayAuthRejection(error) ? { needsOauthLogin: true as const } : {}),
@@ -338,7 +353,7 @@ function resolveRemoteSshDashboardProfile(configuredRemoteProfile, poolOrProfile
 }
 
 // Coerce a remote auth mode to one of the two supported values ('token' default).
-function normAuthMode(mode) {
+function normAuthMode(mode): 'oauth' | 'token' {
   return mode === 'oauth' ? 'oauth' : 'token'
 }
 
@@ -740,10 +755,6 @@ const LOCAL_PRIMARY_SCOPED_ROUTES = new Set([
   'GET /api/skills/hub/sources',
   'POST /api/skills/hub/uninstall',
   'POST /api/skills/hub/update',
-  // Spawns a background action polled via /api/actions/{name}/status — must
-  // live on the SAME backend as that poll family (below), or the poll asks a
-  // backend that never registered the dynamic action name and 404s.
-  'POST /api/mcp/catalog/install',
   // Gateway lifecycle: the handlers take `?profile=` and already decide, per
   // profile, whether X has its own gateway or is served by the default
   // multiplexer (409 / restart the multiplexer). Spawning from the primary keeps
@@ -776,7 +787,11 @@ const LOCAL_PRIMARY_SCOPED_ROUTES = new Set([
   'GET /api/webapp-access/status',
   'POST /api/webapp-access/start',
   'POST /api/webapp-access/stop',
-  'POST /api/webapp-access/restart'
+  'POST /api/webapp-access/restart',
+  // GitHub PR link previews: the lookup runs in the named profile's secret scope (its own tokens).
+  'GET /api/git/github-pr',
+  // Linear issue link previews: same, with the profile's own Linear credentials.
+  'GET /api/linear/issue'
 ])
 
 function localPrimaryRequestScope(opts: ProfileRouteOptions): boolean | null {

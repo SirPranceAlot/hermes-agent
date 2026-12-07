@@ -14,6 +14,7 @@
 import { type RefObject, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 
 import { $layoutTree } from '@/components/pane-shell/tree/store'
+import { browserUiScale, onBrowserZoomSettled } from '@/lib/browser-zoom'
 import { $paneStates } from '@/store/panes'
 import { $connection } from '@/store/session'
 import { $portalShell } from '@/store/shell-variant'
@@ -55,6 +56,7 @@ const MACOS_FALLBACK_BUTTON_X = 12
 
 interface ConnectionLike {
   windowButtonPosition?: { x: number; y: number } | null
+  nativeChrome?: { start: number; top: number; end: number } | null
   nativeOverlayWidth?: number | null
   isFullscreen?: boolean | null
 }
@@ -75,13 +77,26 @@ export function windowControlsRect(connection: ConnectionLike | null, viewportWi
     return null
   }
 
-  // Windows / WSLg: native overlay on the top-right.
+  const chrome = connection?.nativeChrome
+
+  if (chrome) {
+    if (chrome.end > 0) {
+      return { x: viewportWidth - chrome.end, y: 0, width: chrome.end, height: chrome.top || CONTROLS_BAND_HEIGHT }
+    }
+
+    if (chrome.start > 0) {
+      return { x: 0, y: 0, width: chrome.start, height: chrome.top || CONTROLS_BAND_HEIGHT }
+    }
+
+    return null
+  }
+
+  // Windows / WSLg fallback when nativeChrome is absent (older main/tests): native overlay on top-right.
   const overlayWidth = connection?.nativeOverlayWidth ?? 0
 
   if (overlayWidth > 0) {
     return { x: viewportWidth - overlayWidth, y: 0, width: overlayWidth, height: CONTROLS_BAND_HEIGHT }
   }
-
   // macOS: traffic lights on the top-left. windowButtonPosition === null means
   // the platform has no left-side controls at all (Windows/Linux w/o overlay).
   const pos = connection?.windowButtonPosition
@@ -232,8 +247,9 @@ export function publishWorkspaceGeometry(): () => void {
     }
 
     const r = el.getBoundingClientRect()
-    const left = Math.round(r.left)
-    const right = Math.round(window.innerWidth - r.right)
+    const scale = browserUiScale(el, r)
+    const left = Math.round(r.left / scale)
+    const right = Math.round((window.innerWidth - r.right) / scale)
 
     // Skip unchanged writes: a sash drag fires the RO every frame, and each
     // :root custom-property set dirties style for everything that reads them.
@@ -277,6 +293,7 @@ export function publishWorkspaceGeometry(): () => void {
   const unsubTree = $layoutTree.listen(() => requestAnimationFrame(measure))
   const unsubPanes = $paneStates.subscribe(publishSidebarWidth)
   const unsubShell = $portalShell.listen(publishSidebarWidth)
+  const unsubZoom = onBrowserZoomSettled(measure)
   // Drag released → publish the final geometry the deferral above skipped.
   onSashDragEnd = () =>
     requestAnimationFrame(() => {
@@ -290,6 +307,7 @@ export function publishWorkspaceGeometry(): () => void {
     unsubTree()
     unsubPanes()
     unsubShell()
+    unsubZoom()
     onSashDragEnd = null
     window.removeEventListener('resize', measure)
     ro.disconnect()
