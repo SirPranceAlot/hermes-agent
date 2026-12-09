@@ -43,6 +43,7 @@ from agent.auxiliary_reasoning_floor import remember_reasoning_floor, with_reaso
 from agent.auxiliary_profile_gates import (
     PROFILE_REASONING_KEYS, contains_profile_reasoning_fields, profile_forwards_max_tokens, resolve_aux_extra_body_reasoning,
 )
+from agent.auxiliary_request_extras import _with_custom_endpoint_extra_body, apply_slot_provider_routing
 from agent.auxiliary_structured_output import _route_key, _without_structured_output_format, remember_structured_output_rejection
 from agent.codex_headers import (
     CODEX_AUX_BASE_URL as _CODEX_AUX_BASE_URL,
@@ -6125,34 +6126,6 @@ def _effective_aux_timeout(task: str, timeout: Optional[float]) -> float:
     return max(effective, _COMPRESSION_TIMEOUT_FLOOR_SECONDS) if task == "compression" else effective
 
 
-def _with_custom_endpoint_extra_body(
-    extra_body: Optional[dict], provider: str, model: Optional[str], base_url: Optional[str],
-) -> Optional[dict]:
-    """Layer the destination custom provider's ``extra_body`` UNDER the task/caller body.
-
-    The main agent merges a ``custom_providers`` / ``providers:`` entry's ``extra_body`` into every
-    request to that endpoint (``agent_init._merge_custom_provider_extra_body``); an aux request routed
-    to the same entry must carry it too, or a proxy that 400s without e.g. a ``user`` field breaks
-    smart approval, titles and compression (#103738). Resolved per destination with the agent's own
-    matcher, so a fallback to another provider never inherits it; ``auxiliary.<task>.extra_body`` and
-    caller keys win on conflict, as request_overrides win over the entry on the main path."""
-    if not base_url:
-        return extra_body
-    try:
-        from agent.agent_init import _custom_provider_extra_body_for_agent
-        from hermes_cli.config import get_compatible_custom_providers, load_config_readonly
-        inherited = _custom_provider_extra_body_for_agent(
-            provider=provider or "", model=model or "", base_url=str(base_url),
-            custom_providers=get_compatible_custom_providers(load_config_readonly()),
-        )
-    except Exception:
-        logger.debug("custom provider extra_body lookup failed for aux request", exc_info=True)
-        return extra_body
-    if not inherited:
-        return extra_body
-    return {**inherited, **(extra_body or {})}
-
-
 def _get_task_extra_body(task: str) -> dict[str, Any]:
     """Shallow copy of ``auxiliary.<task>.extra_body`` with ``reasoning_effort`` folded into
     ``reasoning`` unless one is configured (more specific wins). MoA tasks are excluded: their
@@ -6506,6 +6479,8 @@ def _build_call_kwargs(
     if "response_format" in merged_extra:
         from agent.auxiliary_structured_output import without_unsupported_response_format
         merged_extra = without_unsupported_response_format(merged_extra, provider_norm, effective_base, model, task)
+    if task in ("moa_reference", "moa_aggregator"):
+        apply_slot_provider_routing(merged_extra, task=task, model=model, base_url=effective_base)
     if merged_extra:
         kwargs["extra_body"] = merged_extra
     # Anthropic Messages adapters take reasoning via a private kwarg that plain OpenAI SDK clients
